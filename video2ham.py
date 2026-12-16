@@ -188,7 +188,10 @@ class VideoPipe:
         pw, ph = mode["pic_width"], mode["pic_height"]   # picture inside the frame
         # setpts: the video starts with its first picture. Otherwise, when the
         # sound starts earlier, ffmpeg repeats that picture to fill the gap
-        vf = ("setpts=PTS-STARTPTS,"
+        # --deinterlace: each field of an interlaced video becomes a picture
+        # (25i -> 50p), so a 50 fps output gets a new movement in every frame
+        deint = "bwdif=mode=send_field:parity=auto:deint=all," if args.deinterlace else ""
+        vf = (f"{deint}setpts=PTS-STARTPTS,"
               f"fps={mode['fps'].numerator}/{mode['fps'].denominator},"
               f"scale={pw}:{ph}:flags=lanczos,"
               # convert to RGB before padding: in a YUV 4:2:0 format, pad rounds
@@ -697,6 +700,10 @@ def main():
                         help="old 'HAMV' format, for the original HAMNEW / HAMAGA players")
     parser.add_argument("--fps", type=float,
                         help="frame rate (default 16.67 for HAM6, 12.5 for HAM8; with --ntsc 15 and 12)")
+    parser.add_argument("--deinterlace", action="store_true",
+                        help="interlaced source (TV, camcorder, DVD, MPEG-2): make one picture "
+                             "of each field, 25i -> 50 pictures/s; use with --fps 50 "
+                             "(and --vdiv 2) for full motion")
     parser.add_argument("--rate", type=int, help="audio sample rate in Hz, up to about 28800 "
                                                  "(default 11025 for HAM6, 16000 for HAM8)")
     parser.add_argument("--channels", type=int, choices=(1, 2),
