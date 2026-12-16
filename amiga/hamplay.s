@@ -7,7 +7,7 @@
 ;   - PAL or NTSC: the sound pitch and the picture position are adapted
 ;   - BENCH option: measures how fast this machine can read the video
 ;
-; Usage: HAMPLAY [BENCH] [LOOP] file
+; Usage: HAMPLAY [BENCH] [LOOP] [PAL] file
 ; Keys: Space pause, cursor Left/Right -/+10 s, Down/Up -/+1 min, Esc quit.
 ; Mouse: left button quits, right button pauses.
 ;
@@ -388,7 +388,14 @@ _main:
 ; DetectMachine - AGA chipset? PAL or NTSC?
 DetectMachine:
         sf      v_aga(a4)
+        sf      v_canbeam(a4)
         move.l  _GfxBase(pc),a0
+        cmp.w   #37,LIB_VERSION(a0)
+        blo.s   .noecs
+        move.b  gb_ChipRevBits0(a0),d0
+        and.b   #%101,d0                ; GFXB_HR_AGNUS or GFXB_AA_ALICE
+        sne     v_canbeam(a4)
+.noecs
         cmp.w   #39,LIB_VERSION(a0)     ; ChipRevBits0 needs Kickstart 3.0
         blo.s   .noaga
         btst    #2,gb_ChipRevBits0(a0)  ; GFXB_AA_ALICE
@@ -463,6 +470,10 @@ AllocBuffers:
 
 ; HardwareOn - take over the display and the audio channels 0 and 1
 HardwareOn:
+        tst.b   v_ntscdisp(a4)
+        beq.s   .pal
+        move.w  #$0000,$1DC(a5)         ; BEAMCON0: NTSC timing, 60 Hz
+.pal
         move.w  $1C(a5),d0              ; INTENAR
         and.w   #$0180,d0
         move.w  d0,v_intena(a4)
@@ -497,6 +508,10 @@ HardwareOn:
 
 ; HardwareOff - give everything back as it was
 HardwareOff:
+        tst.b   v_ntscdisp(a4)
+        beq.s   .pal
+        move.w  #$0020,$1DC(a5)         ; BEAMCON0: back to PAL (LoadView
+.pal                                    ; then restores the system's mode)
         move.w  #$0003,$96(a5)          ; audio 0/1 DMA off
         move.w  #$0180,$9C(a5)          ; clear pending requests
         move.w  v_intena(a4),d0

@@ -36,6 +36,9 @@ v_aga           rs.b 1          ; AGA chipset present
 v_pal           rs.b 1          ; PAL machine
 v_quit          rs.b 1          ; user asked to quit
 v_loop          rs.b 1          ; LOOP: start again at the end of the file
+v_canbeam       rs.b 1          ; ECS/AGA: BEAMCON0 can switch PAL <-> NTSC
+v_ntscdisp      rs.b 1          ; PAL machine showing an NTSC file at 60 Hz
+v_forcepal      rs.b 1          ; PAL keyword: never switch to NTSC
                 rs.b 1          ; (keeps v_hdr on an even address)
 v_part          rs.w 1          ; number of the part being read (split videos)
 v_vdiv          rs.w 1          ; each stored line is shown v_vdiv times (1, 2, 4)
@@ -153,7 +156,7 @@ Mul32:
 ; --------------------------------------------------------- arguments
 
 ; ParseArgs - a0 = command line (ends with LF or NUL)
-; Accepts: [BENCH] [LOOP] file   (file may be "quoted"), in any order.
+; Accepts: [BENCH] [LOOP] [PAL] file   (file may be "quoted"), in any order.
 ; Out: d0 = 0 if ok, else pointer to an error message.
 ParseArgs:
         movem.l d2/a2-a3,-(sp)
@@ -161,6 +164,7 @@ ParseArgs:
         clr.b   (a2)
         sf      v_bench(a4)
         sf      v_loop(a4)
+        sf      v_forcepal(a4)
 .next   move.b  (a0),d0         ; skip blanks
         cmp.b   #' ',d0
         beq.s   .skip
@@ -218,7 +222,17 @@ ParseArgs:
         beq.s   .notloop
         st      v_loop(a4)
         bra     .next
-.notloop  cmp.b   #'?',tokbuf
+.notloop
+        move.l  a0,-(sp)
+        lea     tokbuf,a0
+        lea     kw_pal(pc),a1
+        bsr     StrCaseEq
+        move.l  (sp)+,a0
+        tst.b   d0
+        beq.s   .notpal
+        st      v_forcepal(a4)
+        bra     .next
+.notpal cmp.b   #'?',tokbuf
         beq.s   .usage
         tst.b   (a2)
         bne.s   .usage          ; two file names
@@ -450,6 +464,21 @@ CheckHeader:
         move.l  #$FFFF,d0
 .perok2 move.w  d0,v_period(a4)
 
+        ; a video made for NTSC on a PAL ECS/AGA machine: show it at 60 Hz,
+        ; where 30, 20 or 15 fps fall on whole refreshes. The clock stays the
+        ; PAL one: the period above is still right.
+        sf      v_ntscdisp(a4)
+        btst    #0,H_FLAGS+1(a0)
+        bne.s   .disp
+        tst.b   v_pal(a4)
+        beq.s   .disp
+        tst.b   v_canbeam(a4)
+        beq.s   .disp
+        tst.b   v_forcepal(a4)
+        bne.s   .disp
+        st      v_ntscdisp(a4)
+.disp
+
         ; frame layout
         move.w  H_HRES(a0),d0
         lsr.w   #3,d0
@@ -515,6 +544,8 @@ SetupDisplay:
         move.w  #$90,d2         ; NTSC centre line
         tst.b   v_pal(a4)
         beq.s   .ntsc
+        tst.b   v_ntscdisp(a4)
+        bne.s   .ntsc
         move.w  #$AC,d2         ; PAL centre line
 .ntsc   move.w  v_lines(a4),d1
         lsr.w   #1,d1
@@ -781,6 +812,9 @@ AddMachine:
         tst.b   v_pal(a4)
         beq.s   .2
         lea     msg_palm(pc),a0
+        tst.b   v_ntscdisp(a4)
+        beq.s   .2
+        lea     msg_palntsc(pc),a0
 .2      bsr     AddMsg
         move.l  (sp)+,a0
         rts
@@ -798,10 +832,12 @@ ddftable                        ; DDFSTRT, DDFSTOP for 288/304/320/336
 
 kw_bench        dc.b    'BENCH',0
 kw_loop         dc.b    'LOOP',0
+kw_pal          dc.b    'PAL',0
 ext_h8v         dc.b    '.H8V',0
-msg_usage       dc.b    'Usage: HAMPLAY [BENCH] [LOOP] <file.hv|file.h8v>',10
+msg_usage       dc.b    'Usage: HAMPLAY [BENCH] [LOOP] [PAL] <file.hv|file.h8v>',10
                 dc.b    '  BENCH: read the file as fast as possible and report the speed',10
                 dc.b    '  LOOP: start again from the beginning at the end of the video',10
+                dc.b    '  PAL: keep a PAL display for an NTSC video (no switch to 60 Hz)',10
                 dc.b    'Keys: Space pause, Left/Right -/+10 s, Down/Up -/+1 min, Esc quit',10
                 dc.b    'Mouse: right button pause, left button quit',10,0
 msg_badhdr      dc.b    'Not a HAM video, or unsupported format',10,0
@@ -825,5 +861,6 @@ msg_mach        dc.b    'Machine: ',0
 msg_aga         dc.b    'AGA, ',0
 msg_ocs         dc.b    'OCS/ECS, ',0
 msg_palm        dc.b    'PAL',10,0
+msg_palntsc     dc.b    'PAL, shown at 60 Hz (NTSC)',10,0
 msg_ntsc        dc.b    'NTSC',10,0
         even
