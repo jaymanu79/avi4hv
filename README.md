@@ -140,10 +140,22 @@ data rates are approximate.
 - From the CF card, HAM8 needs a lower frame rate (`--fps 10`) or fewer
   lines (`--height`), or HAM6.
 
-To rebuild the player:
+To rebuild the player with vasm (also runs on the Amiga:
+`vasmm68k_mot_os3`):
 
 ```sh
 cd amiga && vasmm68k_mot -Fhunkexe -nosym -o HAMPLAY hamplay.s
+```
+
+Or with [ASMotor](https://github.com/csoren/asmotor) (GPLv3), whose
+sources are on GitHub: `tools/vasm2motor.py` copies the sources translated
+to its syntax (the files in `amiga/` stay in vasm syntax), then:
+
+```sh
+git clone --recursive https://github.com/csoren/asmotor
+cmake -S asmotor -B asmotor/build && cmake --build asmotor/build --target motor68k xlink
+python3 tools/vasm2motor.py amiga/hamplay.s /tmp/hp
+cd /tmp/hp && asmotor/build/xasm/680x0/motor68k -mc0 -mga -z00 -fg -o HAMPLAY hamplay.s
 ```
 
 ## PC viewer: `hamview.py`
@@ -165,6 +177,7 @@ Amiga shows.
 ```sh
 git clone https://github.com/kstenerud/Musashi
 make -C tests MUSASHI=$PWD/Musashi test     # needs vasmm68k_mot in PATH (or VASM=...)
+make -C tests MUSASHI=$PWD/Musashi test MOTOR=$PWD/asmotor/build/xasm/680x0/motor68k  # or ASMotor
 ```
 
 ## Test disk for an emulator

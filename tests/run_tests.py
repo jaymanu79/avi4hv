@@ -32,16 +32,16 @@ def copy_str(src, dst, size=64):
     code.append(f"        lea {src},a0\n        lea {dst},a1\n        move.w #{size-1},d1\n.{lab} move.b (a0)+,(a1)+\n        dbf d1,.{lab}")
 
 # ---------------------------------------------------------------- ParseArgs
-def t_args(cmdline, ok, bench, name, term="\n", loop=False):
+def t_args(cmdline, ok, bench, name, term="\n", loop=False, pal=False):
     a, r = new("arg"), new("res")
     s = cmdline + term
     data.append(a)
     data.append("        dc.b " + ",".join(str(b) for b in s.encode()) + ",0")
     data.append("        even")
     slot(r, 72)
-    code.append(f"        clr.w v_msglen(a4)\n        lea {a},a0\n        bsr ParseArgs\n        move.l d0,{r}\n        move.b v_bench(a4),{r}+4\n        move.b v_loop(a4),{r}+5")
+    code.append(f"        clr.w v_msglen(a4)\n        lea {a},a0\n        bsr ParseArgs\n        move.l d0,{r}\n        move.b v_bench(a4),{r}+4\n        move.b v_loop(a4),{r}+5\n        move.b v_forcepal(a4),{r}+6")
     copy_str("vidfile", f"{r}+8")
-    checks.append((r, "args", (ok, bench, name, loop), repr(cmdline)))
+    checks.append((r, "args", (ok, bench, name, loop, pal), repr(cmdline)))
 
 t_args("video.hv", True, False, "video.hv")
 t_args("  BENCH   video.h8v  ", True, True, "video.h8v")
@@ -118,6 +118,40 @@ t_lines(96, 2, False, hres=336, planes=8, aga=True)
 t_lines(150, 1, True)                 # no repeat: empty list
 t_lines(129, 2, True, ok=False)       # 258 lines: too tall
 t_lines(64, 8, True, ok=False)        # repeat 8 not supported
+
+# ------------------------------------------------------------- NTSC display on PAL
+def t_ntsc(file_pal, pal, canbeam, forcepal, expect):
+    r = new("ntsc")
+    slot(r, 8)
+    code.append(f"""        move.l #'HAM2',v_hdr+H_MAGIC(a4)
+        move.w #662,v_hdr+H_AUDBYTES(a4)
+        move.w #321,v_hdr+H_PERIOD(a4)
+        move.w #1,v_hdr+H_CHANNELS(a4)
+        move.w #200,v_hdr+H_VRES(a4)
+        move.w #320,v_hdr+H_HRES(a4)
+        move.w #6,v_hdr+H_PLANES(a4)
+        move.w #{1 if file_pal else 0},v_hdr+H_FLAGS(a4)
+        sf v_aga(a4)
+        move.b #{-1 if pal else 0},v_pal(a4)
+        move.b #{-1 if canbeam else 0},v_canbeam(a4)
+        move.b #{-1 if forcepal else 0},v_forcepal(a4)
+        bsr CheckHeader
+        move.l d0,{r}
+        move.b v_ntscdisp(a4),{r}+4
+        bsr SetupDisplay
+        move.w cl_diw+2,{r}+6
+        sf v_canbeam(a4)
+        sf v_forcepal(a4)""")
+    checks.append((r, "ntsc", (expect, pal), f"file_pal={file_pal} pal={pal} canbeam={canbeam} forcepal={forcepal}"))
+
+t_ntsc(False, True, True, False, True)     # NTSC file on a PAL ECS/AGA machine: 60 Hz
+t_ntsc(False, True, True, True, False)     # ... unless PAL is given
+t_ntsc(False, True, False, False, False)   # OCS: cannot switch
+t_ntsc(True, True, True, False, False)     # PAL file: stays PAL
+t_ntsc(False, False, True, False, False)   # NTSC machine: already 60 Hz
+t_args("PAL film.hv", True, False, "film.hv", pal=True)
+t_args("film.hv pal LOOP", True, False, "film.hv", loop=True, pal=True)
+t_args("pal.hv", True, False, "pal.hv")
 
 # ------------------------------------------------------------- header checks
 NTSC, PAL = 3579545, 3546895
@@ -366,11 +400,37 @@ src = [f"        org ${ORG:X}", "start:", "        lea vars,a4"] + code + ["    
        "cl_planes dc.w $E0,0,$E2,0,$E4,0,$E6,0,$E8,0,$EA,0,$EC,0,$EE,0,$F0,0,$F2,0,$F4,0,$F6,0,$F8,0,$FA,0,$FC,0,$FE,0",
        "cl_lines ds.w 6*256+4"] + data
 open(os.path.join(HERE, "test.s"), "w").write("\n".join(src) + "\n")
-r = subprocess.run([VASM, "-quiet", "-Fbin", "-m68000", "-L", "test.lst", "-o", "test.bin", "test.s"],
-                   cwd=HERE, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-if r.returncode:
-    print(r.stdout, r.stderr)
-    sys.exit(1)
+MOTOR = os.environ.get("MOTOR")       # ASMotor's motor68k, used instead of vasm
+if MOTOR:
+    # translate to ASMotor syntax, link at ORG, and read the symbols in the map
+    sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+    import vasm2motor
+    work = os.path.join(HERE, "motor")
+    os.makedirs(work, exist_ok=True)
+    text = open(os.path.join(HERE, "test.s")).read().replace(f"        org ${ORG:X}", f'        SECTION "t",CODE_C[${ORG:X}]')
+    open(os.path.join(work, "test_v.s"), "w").write(text)
+    vasm2motor.convert_file(os.path.join(work, "test_v.s"), work)
+    xlink = os.environ.get("XLINK") or (os.path.join(os.path.dirname(MOTOR), "..", "..", "xlink", "xlink"))
+    r = subprocess.run([MOTOR, "-mc0", "-mga", "-z00", "-fx", "-o", "test.o", "test_v.s"], cwd=work, capture_output=True, text=True)
+    if not r.returncode:
+        r = subprocess.run([xlink, "-camiga", "-fbin", "-m", "test.map", "-o", "full.bin", "test.o"],
+                           cwd=work, capture_output=True, text=True)
+    if r.returncode:
+        print(r.stdout, r.stderr)
+        sys.exit(1)
+    full = open(os.path.join(work, "full.bin"), "rb").read()
+    open(os.path.join(HERE, "test.bin"), "wb").write(full[ORG:0x100000])
+    with open(os.path.join(HERE, "test.lst"), "w") as lst:
+        for line in open(os.path.join(work, "test.map")):
+            m = re.match(r"^\$([0-9A-F]+)\s*\|\s*(\S+)\s*\|", line)
+            if m:
+                lst.write(f"{m.group(2)} {int(m.group(1), 16):08X}\n")
+else:
+    r = subprocess.run([VASM, "-quiet", "-Fbin", "-m68000", "-L", "test.lst", "-o", "test.bin", "test.s"],
+                       cwd=HERE, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        print(r.stdout, r.stderr)
+        sys.exit(1)
 r = subprocess.run(["./harness", "test.bin", hex(ORG), "mem.bin"], cwd=HERE, capture_output=True, text=True)
 print(r.stderr.strip())
 mem = open(os.path.join(HERE, "mem.bin"), "rb").read()
@@ -401,7 +461,7 @@ usage_addr = syms.get("msg_usage")
 for label, kind, exp, desc in checks:
     a = syms[label]
     if kind == "args":
-        ok, bench, name, loop = exp
+        ok, bench, name, loop, pal = exp
         d0 = L(a)
         check((d0 == 0) == ok, f"args {desc}", f"d0={d0:x}")
         if not ok:
@@ -410,6 +470,7 @@ for label, kind, exp, desc in checks:
             check(S(a + 8) == name, f"args {desc} name", repr(S(a + 8)))
             check((mem[a + 4] != 0) == bench, f"args {desc} bench")
             check((mem[a + 5] != 0) == loop, f"args {desc} loop")
+            check((mem[a + 6] != 0) == pal, f"args {desc} pal")
     elif kind == "hdr":
         ok, agaerr, e = exp
         d0 = L(a)
@@ -463,6 +524,12 @@ for label, kind, exp, desc in checks:
         got = [W(a + 16 + 2 * k) for k in range(len(want))]
         check(got == want, f"lines {desc} copper list",
               next((f"word {k}: got {g:04x} want {w:04x}" for k, (g, w) in enumerate(zip(got, want)) if g != w), ""))
+    elif kind == "ntsc":
+        check(L(a) == 0, f"ntsc {desc} accepted", hex(L(a)))
+        exp, machine_pal = exp
+        check((mem[a + 4] != 0) == exp, f"ntsc {desc} switch", mem[a + 4])
+        centre = 0x90 if (exp or not machine_pal) else 0xAC
+        check(W(a + 6) >> 8 == centre - 100, f"ntsc {desc} centred", hex(W(a + 6)))
     elif kind == "part":
         d0 = L(a)
         if exp is None:
