@@ -471,7 +471,13 @@ def convert_mode(path, args, mode_name, duration, source_channels, aspect, start
         mode["pic_height"] = max(2, min(mode["height"], round(mode["pic_height"] / vdiv)))
 
     base = args.output or os.path.splitext(path)[0]
-    out_path = base + mode["ext"]
+    # "-o film.hv": the name already has a HAM extension, do not add another.
+    # It is kept as given when it fits the mode, else replaced (-m both)
+    root, ext = os.path.splitext(base)
+    if args.output and ext.lower() in (".hv", ".h8v"):
+        out_path = base if ext.lower() == mode["ext"] else root + mode["ext"]
+    else:
+        out_path = base + mode["ext"]
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -676,7 +682,8 @@ def main():
     parser.add_argument("-m", "--mode", choices=("ham6", "ham8", "both"), default="ham6",
                         help="HAM6 (OCS/ECS, default), HAM8 (AGA) or both")
     parser.add_argument("-o", "--output", metavar="BASE",
-                        help="output path without extension (default: same as the video)")
+                        help="output path; .hv or .h8v is added unless the name already "
+                             "ends with one (default: same as the video)")
     parser.add_argument("--start", help="start time in the source (seconds or [hh:]mm:ss)")
     parser.add_argument("--duration", help="duration to convert (seconds or [hh:]mm:ss)")
     parser.add_argument("--width", type=int, choices=SUPPORTED_WIDTHS,
