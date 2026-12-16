@@ -31,6 +31,7 @@ python3 video2ham.py -m both --ntsc movie.mkv   # HAM6 + HAM8, NTSC timing
 python3 video2ham.py --start 1:00 --duration 30 -o clip movie.mp4
 python3 video2ham.py --split 150 movie.mkv      # files of 150 MB at most
 python3 video2ham.py --vdiv 2 --fps 25 movie.mkv # half the lines, 25 fps
+python3 video2ham.py --deinterlace --vdiv 2 --fps 50 tv.mpg  # 25i -> 50 fps
 python3 video2ham.py --help                     # all options
 ```
 
@@ -41,6 +42,12 @@ python3 video2ham.py --help                     # all options
   it loses vertical detail (fine for 2, blocky for 4). Raise `--fps` to
   use the gain. The repeat costs nothing to the CPU: the copper changes
   the bitplane modulo on each line.
+- **Interlaced sources:** `--deinterlace` makes one picture of each field
+  (ffmpeg `bwdif`), so a 25i TV recording, camcorder or DVD video gives
+  50 pictures per second with real motion in each. Use it with `--fps 50`
+  (`--vdiv 2` matches the vertical detail of a field). Check a source with
+  `ffmpeg -i video.mpg -vf idet -frames:v 1000 -an -f null -`: mostly
+  TFF/BFF means interlaced; mostly progressive (a film) gains nothing.
 - **Split files:** `--split MB` cuts a long video into files of at most
   MB megabytes: `movie.hv`, `movie.001.hv`, `movie.002.hv`... Each part
   has its own header and plays on its own; HAMPLAY and `hamview.py` go on
